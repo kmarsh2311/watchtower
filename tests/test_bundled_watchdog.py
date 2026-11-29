@@ -97,6 +97,100 @@ class BundledWatchdogTests(unittest.TestCase):
             emitter.queue_events(1.0, [native_event])
             mock_stat.assert_not_called()
 
+    def test_darwin_observer_falls_back_to_polling_not_kqueue_without_fsevents(self):
+        import builtins
+        from unittest.mock import patch
+        from watchdog.observers import _get_observer_cls
+        from watchdog.observers.polling import PollingObserver
+
+        real_import = builtins.__import__
+
+        def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if name == "watchdog.observers.fsevents" or name.endswith(".fsevents"):
+                raise ImportError("simulated missing _watchdog_fsevents")
+            return real_import(name, globals, locals, fromlist, level)
+
+        with patch("watchdog.observers.platform.is_linux", return_value=False), patch(
+            "watchdog.observers.platform.is_darwin", return_value=True
+        ), patch("builtins.__import__", side_effect=fake_import):
+            cls = _get_observer_cls()
+        self.assertIs(cls, PollingObserver)
+
+    def test_raise_open_file_limit_raises_low_soft_limit(self):
+        import resource
+        from unittest.mock import patch
+        import librarymanager_monitor
+
+        set_calls = []
+        with patch.object(resource, "getrlimit", return_value=(256, resource.RLIM_INFINITY)), patch.object(
+            resource, "setrlimit", side_effect=lambda res, lims: set_calls.append((res, lims))
+        ):
+            librarymanager_monitor._raise_open_file_limit(65536)
+
+        self.assertEqual(set_calls, [(resource.RLIMIT_NOFILE, (65536, resource.RLIM_INFINITY))])
+
+    def test_incompatible_fsevents_c_extension_rejected_at_import(self):
+        import builtins
+        import importlib
+        import types
+        from unittest.mock import patch
+
+        fake_ext = types.ModuleType("_watchdog_fsevents")
+        real_import = builtins.__import__
+
+        def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if name == "_watchdog_fsevents":
+                return fake_ext
+            return real_import(name, globals, locals, fromlist, level)
+
+        import watchdog.observers.fsevents as fs_mod
+
+        try:
+            with patch("builtins.__import__", side_effect=fake_import):
+                with self.assertRaises(ImportError):
+                    importlib.reload(fs_mod)
+        finally:
+            importlib.reload(fs_mod)
+
+    def test_fsevents_observer_live_event_end_to_end(self):
+        import queue
+        import tempfile
+        import time
+        from watchdog.events import FileSystemEventHandler
+        from watchdog.observers import Observer
+
+        if sys.platform != "darwin":
+            return
+
+        events = queue.Queue()
+
+        class Handler(FileSystemEventHandler):
+            def on_created(self, event):
+                if not event.is_directory:
+                    events.put(Path(event.src_path).name)
+
+        with tempfile.TemporaryDirectory() as directory:
+            observer = Observer()
+            observer.schedule(Handler(), directory, recursive=False)
+            observer.start()
+            try:
+                target = Path(directory) / "fsevents-stream-check.txt"
+                target.write_text("ok", encoding="utf-8")
+                deadline = time.monotonic() + 8.0
+                found = None
+                while time.monotonic() < deadline:
+                    try:
+                        found = events.get(timeout=0.2)
+                        if found == target.name:
+                            break
+                    except queue.Empty:
+                        pass
+                self.assertEqual(found, target.name)
+            finally:
+                observer.stop()
+                observer.join(timeout=5)
+                self.assertFalse(observer.is_alive())
+
 
 if __name__ == "__main__":
     unittest.main()

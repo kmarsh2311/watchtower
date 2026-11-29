@@ -4173,7 +4173,21 @@ class GroupedReconciliationWorker(threading.Thread):
             self._stop_event.wait(self.poll_seconds)
 
 
+def _raise_open_file_limit(min_soft: int = 65536) -> None:
+    """Raise soft RLIMIT_NOFILE so background daemon threads never hit macOS's 256-FD cap."""
+    try:
+        import resource
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        target = min_soft if hard == resource.RLIM_INFINITY else min(hard, max(soft, min_soft))
+        if target > soft:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+    except Exception:
+        pass
+
+
 def main():
+    _raise_open_file_limit()
     parser = argparse.ArgumentParser()
     parser.add_argument("--database", required=True)
     parser.add_argument("--control", required=True)

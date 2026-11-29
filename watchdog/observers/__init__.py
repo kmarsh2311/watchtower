@@ -60,13 +60,9 @@ def _get_observer_cls() -> ObserverType:
         try:
             from watchdog.observers.fsevents import FSEventsObserver
         except Exception:
-            try:
-                from watchdog.observers.kqueue import KqueueObserver
-            except Exception:
-                warnings.warn("Failed to import fsevents and kqueue. Fall back to polling.", stacklevel=1)
-            else:
-                warnings.warn("Failed to import fsevents. Fall back to kqueue", stacklevel=1)
-                return KqueueObserver
+            # Avoid KqueueObserver on macOS: it opens an O_EVTONLY descriptor per file
+            # and exhausts Stash's default 256-FD limit on media libraries.
+            warnings.warn("Failed to import fsevents. Fall back to polling.", stacklevel=1)
         else:
             return FSEventsObserver
     elif platform.is_windows():
