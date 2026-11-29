@@ -2394,7 +2394,72 @@ class CompletedDownloadWorker(threading.Thread):
             path = row["path"]
             try:
                 p = Path(path)
-                if not self.accepts(path) or not p.is_file() or self._is_in_inventory(path):
+                is_temp_downloading = (
+                    row["status"] == "downloading"
+                    and is_temporary_download(path)
+                    and self._is_inside_incoming(p)
+                )
+                if not self.accepts(path) and not is_temp_downloading:
+                    continue
+                if not p.is_file():
+                    if p.parent.is_dir():
+                        if is_temporary_download(path):
+                            promoted = str(p.with_suffix(""))
+                            promoted_path = Path(promoted)
+                            if promoted_path.is_file() and self.accepts(promoted):
+                                self._save_state(
+                                    path,
+                                    "moved",
+                                    detail=f"Download completed and renamed to {promoted}",
+                                )
+                                if (
+                                    not self._is_in_inventory(promoted)
+                                    and not self._was_imported(promoted)
+                                ):
+                                    p_stat = promoted_path.stat()
+                                    p_mtime_sec = p_stat.st_mtime_ns / 1_000_000_000.0
+                                    p_stable_since = (
+                                        min(self.started_at, p_mtime_sec)
+                                        if p_mtime_sec > 0
+                                        else self.started_at
+                                    )
+                                    p_is_comp = (
+                                        promoted_path.suffix.lower() in COMPANION_EXTENSIONS
+                                    )
+                                    p_detail = (
+                                        "Waiting for companion file to stabilise"
+                                        if p_is_comp
+                                        else f"Waiting for video to remain unchanged for {self.settle_seconds // 60} minute(s)"
+                                    )
+                                    with self.lock:
+                                        if promoted not in self.candidates:
+                                            self.candidates[promoted] = {
+                                                "size": p_stat.st_size,
+                                                "modified_ns": p_stat.st_mtime_ns,
+                                                "stable_since": p_stable_since,
+                                                "attempts": 0,
+                                                "is_companion": p_is_comp,
+                                                "is_temporary": False,
+                                                "last_saved_status": "waiting",
+                                                "last_saved_detail": p_detail,
+                                                "first_seen_at": row["first_seen_at"],
+                                                "first_seen_time": self.started_at,
+                                                "check_after": 0.0,
+                                            }
+                                    self._save_state(
+                                        promoted,
+                                        "waiting",
+                                        stat=p_stat,
+                                        stable_since=p_stable_since,
+                                        attempts=0,
+                                        detail=p_detail,
+                                        first_seen_at=row["first_seen_at"],
+                                    )
+                                continue
+                        self._save_state(path, "gone", detail="File disappeared before it finished")
+                    continue
+                if self._is_in_inventory(path):
+                    self._save_state(path, "imported", detail="Already present in Stash inventory")
                     continue
                 stat = p.stat()
             except OSError as err:
@@ -4261,9 +4326,9 @@ def main():
         runtime.get("incoming_fallback_seconds", 60),
         incoming_folders=runtime.get("incoming_folders"),
         library_roots=runtime.get("library_roots") or roots,
+        track_temporary_downloads=True,
     )
     incoming_worker.generate_contact_sheets = runtime.get("generate_contact_sheets") is True
-    incoming_worker.track_temporary_downloads = True
     incoming_worker.contact_sheet_grid = runtime.get("contact_sheet_grid") or "4x4"
     incoming_worker.contact_sheet_banner = runtime.get("contact_sheet_banner") is not False
     incoming_worker.contact_sheet_adjust_vertical = runtime.get("contact_sheet_adjust_vertical") is not False
