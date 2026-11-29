@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.28 — 2026-11-29
+
+- **macOS Watcher File-Descriptor Exhaustion Fix (`[Errno 24] Too many open files`)**: Added dual-API compatibility in bundled `watchdog/observers/fsevents.py` for both `watchdog` 7.x (`_fsevents.Stream`) and `watchdog` ≤ 6.x (`add_watch` / `read_events`), automatically bootstrapped native macOS `FSEvents` in `librarymanager_bootstrap.py` across Python upgrades (including Python 3.15+), switched Darwin fallback from per-file `KqueueObserver` to `PollingObserver`, and raised soft `RLIMIT_NOFILE` to `65,536` at watcher startup.
+- **Completed `.part` Download Recovery Across Watcher Restarts**: Enabled `track_temporary_downloads` prior to `_restore_candidates()` and updated `_restore_candidates()` to transition completed `.part` / temporary downloads to `moved` and immediately adopt their promoted video files on restart (marking removed partial files `gone` when the incoming folder is mounted).
+- **Unindexed Media Prompt Auto-Pruning & Fast Ingestion**: Cleared `unindexed_external_media` rows immediately upon Stash scene creation, ran `metadataGenerate` asynchronously in Stash's job queue so `+ ADD TO STASH` never hits HTTP timeouts on large videos, auto-pruned already-indexed paths in `dashboard_data()` / `monitor_health`, and surfaced `unindexed_media` in `live_status`.
+
 ## 1.0.27 — 2026-11-10
 
 - **SQLite 64-bit Integer Overflow Resolution**: Mapped unsigned 64-bit filesystem metadata (`st_ino`, `st_dev`, `st_mtime_ns`) into SQLite's signed 64-bit `INTEGER` range ($[-2^{63}, 2^{63} - 1]$) using a two's-complement projection (`to_sqlite_int`). Resolves `OverflowError: Python int too large to convert to SQLite INTEGER` on Linux/Docker (OverlayFS/ZFS) during live status polling, duplicate detection, and file reconciliation without requiring database migrations or full library rehashing.
