@@ -32,6 +32,7 @@ from librarymanager_core import (
                                  finish_queued_rename, inventory, preview_safe_filenames,
                                  preview_manual_filename, preview_scene_filename, reconcile_missing_files, reconcile_missing_media_across_roots,
                                  add_unindexed_media_file, add_all_unindexed_media_files, ignore_unindexed_media_file, ignore_all_unindexed_media_files, reset_ignored_unindexed_media_files,
+                                 get_unindexed_external_media,
                                  refresh_scene_inventory,
                                  release_worker_schedule, scene_naming_signature, filesystem_monitor_summary,
                                  reconcile_filesystem_events, pending_filesystem_events,
@@ -1566,7 +1567,7 @@ def main():
                 "SELECT status,COUNT(*) AS count FROM rename_queue GROUP BY status"
             )}
             unindexed_row = connection.execute(
-                "SELECT COUNT(*) AS c FROM unindexed_external_media WHERE ignored = 0"
+                "SELECT COUNT(*) AS c FROM unindexed_external_media WHERE ignored = 0 AND path NOT IN (SELECT path FROM files WHERE exists_on_disk = 1)"
             ).fetchone()
             result["unindexed_media_count"] = unindexed_row["c"] if unindexed_row else 0
             missing_row = connection.execute(
@@ -1648,6 +1649,7 @@ def main():
             "grouped_reconciliation": list_review_batches(database_path),
             "transcoder_candidates": pending_transcoder_candidates(database_path),
             "filing_proposals": filing_proposals,
+            "unindexed_media": get_unindexed_external_media(database_path),
             "active_filing_transfers": get_active_filing_transfers(database_path),
             "active_rename_scene_ids": active_rename_scene_ids,
             "queue_counts": rename_queue_counts,

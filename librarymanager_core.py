@@ -903,6 +903,10 @@ def dashboard_data(database_path: Path, activity_limit: int = 100, stash=None, c
                ORDER BY missing_since DESC LIMIT 50"""
         ).fetchall()
         missing_files = [dict(r) for r in missing_files_rows]
+        connection.execute(
+            "DELETE FROM unindexed_external_media WHERE path IN (SELECT path FROM files WHERE exists_on_disk = 1)"
+        )
+        connection.commit()
         unindexed_rows = connection.execute(
             "SELECT path, basename, size, discovered_at FROM unindexed_external_media WHERE ignored = 0 ORDER BY discovered_at DESC"
         ).fetchall()

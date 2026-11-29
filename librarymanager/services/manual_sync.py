@@ -213,13 +213,20 @@ def add_unindexed_media_file(database_path: Path, stash: Any, path: str, config:
                 refresh_fn = _get_refresh_scene_inventory_fn()
                 if refresh_fn:
                     refresh_fn(database_path, scene)
+                conn_del = connect(database_path)
+                try:
+                    conn_del.execute("DELETE FROM unindexed_external_media WHERE path = ?", (path,))
+                    conn_del.commit()
+                finally:
+                    conn_del.close()
         except Exception as query_err:
             logger.debug("Failed querying scene by path after scan for %s: %s", path, query_err)
 
-        # Trigger metadata generation to guarantee previews/covers/sprites/phashes are generated
+        # Trigger metadata generation asynchronously (scan already generated covers/previews/sprites/phashes)
+        # without blocking the UI HTTP request past timeouts.
         if scene and scene.get("id"):
             try:
-                gen_job = stash.call_GQL(
+                stash.call_GQL(
                     """mutation GenerateForScene($input: GenerateMetadataInput!) {
                       metadataGenerate(input: $input)
                     }""",
@@ -234,8 +241,6 @@ def add_unindexed_media_file(database_path: Path, stash: Any, path: str, config:
                         }
                     }
                 )
-                if isinstance(gen_job, dict) and gen_job.get("metadataGenerate"):
-                    stash.wait_for_job(gen_job["metadataGenerate"], timeout=180)
             except Exception as gen_err:
                 logger.debug("Failed generating previews for scene %s: %s", scene.get("id"), gen_err)
 
